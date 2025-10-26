@@ -5,6 +5,7 @@
 
 use super::{CommandExecutor, DockerCommand, EnvironmentBuilder, PortBuilder};
 use crate::command::port::{PortCommand, PortMapping as PortMappingInfo};
+use crate::command::InteractiveDockerCommand;
 use crate::error::{Error, Result};
 use crate::stream::{OutputLine, StreamResult, StreamableCommand};
 use async_trait::async_trait;
@@ -1806,6 +1807,9 @@ impl DockerCommand for RunCommand {
         Ok(ContainerId(container_id))
     }
 }
+
+#[async_trait]
+impl InteractiveDockerCommand for RunCommand {}
 
 // Streaming support for RunCommand
 #[async_trait]

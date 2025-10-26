@@ -536,8 +536,8 @@ pub use command::{
         VolumePruneResult, VolumeRmCommand, VolumeRmResult,
     },
     wait::{WaitCommand, WaitResult},
-    CommandExecutor, CommandOutput, DockerCommand, EnvironmentBuilder, PortBuilder, PortMapping,
-    Protocol,
+    CommandExecutor, CommandOutput, DockerCommand, EnvironmentBuilder, InteractiveDockerCommand,
+    PortBuilder, PortMapping, Protocol,
 };
 pub use debug::{BackoffStrategy, DebugConfig, DebugExecutor, DryRunPreview, RetryPolicy};
 pub use error::{Error, Result};

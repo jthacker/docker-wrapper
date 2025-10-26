@@ -150,6 +150,36 @@ pub trait DockerCommand {
     }
 }
 
+/// Trait for Docker commands that support interactive execution
+#[async_trait]
+pub trait InteractiveDockerCommand: DockerCommand {
+    /// Execute the command with inherited stdin, stdout, and stderr.
+    /// This is useful for commands that require user interaction.
+    async fn execute_interactive(&self, command_args: Vec<String>) -> Result<()> {
+        let executor = self.get_executor();
+
+        // For compose commands, we need to handle "docker compose <subcommand>"
+        // For regular commands, we handle "docker <command>"
+        if command_args.first() == Some(&"compose".to_string()) {
+            // This is a compose command - args are already formatted correctly
+            executor
+                .execute_interactive_command("docker", command_args)
+                .await?;
+        } else {
+            // Regular docker command - first arg is the command name
+            let command_name = command_args
+                .first()
+                .unwrap_or(&"docker".to_string())
+                .clone();
+            let remaining_args = command_args.iter().skip(1).cloned().collect();
+            executor
+                .execute_interactive_command(&command_name, remaining_args)
+                .await?;
+        }
+        Ok(())
+    }
+}
+
 /// Base configuration for all compose commands
 #[derive(Debug, Clone, Default)]
 pub struct ComposeConfig {
@@ -469,15 +499,7 @@ impl CommandExecutor {
         }
     }
 
-    /// Execute a Docker command with the given arguments
-    ///
-    /// # Errors
-    /// Returns an error if the Docker command fails to execute or returns a non-zero exit code
-    pub async fn execute_command(
-        &self,
-        command_name: &str,
-        args: Vec<String>,
-    ) -> Result<CommandOutput> {
+    fn command_init(&self, command_name: &str, args: Vec<String>) -> TokioCommand {
         // Prepend raw args (they should come before command-specific args)
         let mut all_args = self.raw_args.clone();
         all_args.extend(args);
@@ -494,9 +516,22 @@ impl CommandExecutor {
                 command.env(key, value);
             }
         }
+        command.args(all_args);
+        command
+    }
 
-        let output = command
-            .args(&all_args)
+    /// Execute a Docker command with the given arguments
+    ///
+    /// # Errors
+    /// Returns an error if the Docker command fails to execute or returns a non-zero exit code
+    pub async fn execute_command(
+        &self,
+        command_name: &str,
+        args: Vec<String>,
+    ) -> Result<CommandOutput> {
+        let mut cmd = self.command_init(command_name, args);
+        let runtime_command = self.get_runtime_command();
+        let output = cmd
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .output()
@@ -514,7 +549,51 @@ impl CommandExecutor {
 
         if !success {
             return Err(Error::command_failed(
-                format!("{} {}", runtime_command, all_args.join(" ")),
+                format!("{:?}", cmd),
+                exit_code,
+                stdout,
+                stderr,
+            ));
+        }
+
+        Ok(CommandOutput {
+            stdout,
+            stderr,
+            exit_code,
+            success,
+        })
+    }
+
+    /// Execute a Docker command with the given arguments in interactive mode.
+    /// This connects the current process' stdin, stdout, and stderr to the command.
+    /// This is useful for commands that require user interaction.
+    ///
+    /// # Errors
+    /// Returns an error if the Docker command fails to execute or returns a non-zero exit code
+    ///
+    /// # Notes
+    /// Stdout and stderr will always be empty strings in interactive mode.
+    pub async fn execute_interactive_command(
+        &self,
+        command_name: &str,
+        args: Vec<String>,
+    ) -> Result<CommandOutput> {
+        let mut cmd = self.command_init(command_name, args);
+        let runtime_command = self.get_runtime_command();
+        let status = cmd.status().await.map_err(|e| {
+            Error::custom(format!(
+                "Failed to execute {runtime_command} {command_name}: {e}"
+            ))
+        })?;
+
+        let stdout = String::new();
+        let stderr = String::new();
+        let success = status.success();
+        let exit_code = status.code().unwrap_or(-1);
+
+        if !success {
+            return Err(Error::command_failed(
+                format!("{:?}", cmd),
                 exit_code,
                 stdout,
                 stderr,
